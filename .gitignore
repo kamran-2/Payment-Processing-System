@@ -38,3 +38,6 @@ Thumbs.db
 # Docker volumes (if mounted locally)
 postgres_data/
 redis_data/
+
+# docs
+*.API_DOCS.md
