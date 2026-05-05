@@ -82,7 +82,7 @@ PENDING ──► PROCESSING ──► SUCCESS
 
 ```bash
 # 1. Clone the repository
-git clone <repo-url>
+git clone https://github.com/kamran-2/Payment-Processing-System.git
 cd Payment-Processing-System
 
 # 2. Copy environment file
