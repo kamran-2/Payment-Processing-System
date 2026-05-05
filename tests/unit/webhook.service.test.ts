@@ -139,6 +139,36 @@ describe('WebhookService', () => {
       await expect(service.processWebhook(payload)).rejects.toThrow(PaymentNotFoundError);
     });
 
+    it('should record event but not update payment for unrecognized status', async () => {
+      const payment = createMockPayment({
+        id: 'pay_unknown_006',
+        status: PaymentStatus.PROCESSING,
+      });
+
+      const payload = createMockWebhookPayload({
+        eventId: 'evt_unknown_006',
+        paymentId: payment.id,
+        status: 'refunded', // Not in GATEWAY_STATUS_MAP
+        eventType: 'payment.refunded',
+      });
+
+      mockPrisma.$transaction.mockImplementation(async (fn: (tx: MockPrismaClient) => Promise<unknown>) => {
+        return fn(mockPrisma);
+      });
+
+      mockPrisma.webhookEvent.findUnique.mockResolvedValue(null);
+      mockPrisma.webhookEvent.create.mockResolvedValue({});
+      mockPrisma.$queryRaw.mockResolvedValue([{ id: payment.id, status: PaymentStatus.PROCESSING }]);
+      mockPrisma.webhookEvent.update.mockResolvedValue({});
+
+      const result = await service.processWebhook(payload);
+
+      expect(result.processed).toBe(true);
+      expect(result.duplicate).toBe(false);
+      // Unrecognized status → no payment update
+      expect(mockPrisma.payment.update).not.toHaveBeenCalled();
+    });
+
     it('should not update payment status when incoming status matches current status', async () => {
       const payment = createMockPayment({
         id: 'pay_same_005',

@@ -2,7 +2,6 @@ import { PaymentStatus, Prisma, PrismaClient } from '@prisma/client';
 import { prisma } from '../config/database';
 import {
   WebhookDeduplicationError,
-  InvalidStateTransitionError,
   PaymentNotFoundError,
 } from '../utils/errors';
 import { logEvent, logger } from '../utils/logger';
@@ -16,10 +15,14 @@ export interface WebhookResult {
 }
 
 const GATEWAY_STATUS_MAP: Record<string, PaymentStatus | undefined> = {
+  success: PaymentStatus.SUCCESS,
   succeeded: PaymentStatus.SUCCESS,
   approved: PaymentStatus.SUCCESS,
+  captured: PaymentStatus.SUCCESS,
   declined: PaymentStatus.FAILED,
   failed: PaymentStatus.FAILED,
+  cancelled: PaymentStatus.FAILED,
+  canceled: PaymentStatus.FAILED,
 };
 
 export class WebhookService {

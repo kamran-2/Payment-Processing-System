@@ -10,10 +10,12 @@ const IDEMPOTENCY_PREFIX = 'idempotency:';
 /**
  * Idempotency middleware.
  *
- * 1. Checks Redis cache for idempotency key
- * 2. On cache hit: returns cached response with Idempotency-Replayed: true
- * 3. On cache miss: proceeds with request
- * 4. After response: stores in Redis (TTL 24h) and DB (for durability)
+ * Layer 1 — Redis:  fast cache, 24h TTL
+ * Layer 2 — DB:     durable fallback when Redis misses (e.g. after restart/TTL expiry)
+ * Layer 3 — Service: DB-level guard in createPayment (prevents duplicate rows)
+ *
+ * Records are immutable: once stored they are never overwritten, so the original
+ * response is always replayed regardless of how many retries occur.
  */
 export function idempotencyMiddleware(req: Request, res: Response, next: NextFunction): void {
   const idempotencyKey = req.headers['idempotency-key'] as string | undefined;
@@ -32,44 +34,61 @@ export function idempotencyMiddleware(req: Request, res: Response, next: NextFun
   const redis = getRedisClient();
   const cacheKey = `${IDEMPOTENCY_PREFIX}${idempotencyKey}`;
 
-  // Check Redis first (async IIFE)
   (async () => {
     try {
+      // ── Layer 1: Redis ────────────────────────────────────────────────────────
       const cached = await redis.get(cacheKey);
 
       if (cached) {
         const entry = JSON.parse(cached) as IdempotencyEntry;
-        logger.info('Idempotency cache hit', { idempotencyKey, statusCode: entry.statusCode });
+        logger.info('Idempotency cache hit (Redis)', { idempotencyKey, statusCode: entry.statusCode });
+        res.set('Idempotency-Replayed', 'true');
+        res.status(entry.statusCode).json(entry.body);
+        return;
+      }
+
+      // ── Layer 2: DB fallback ─────────────────────────────────────────────────
+      const dbRecord = await prisma.idempotencyRecord.findUnique({
+        where: { key: idempotencyKey },
+      });
+
+      if (dbRecord && dbRecord.expiresAt > new Date()) {
+        const entry: IdempotencyEntry = {
+          statusCode: dbRecord.statusCode,
+          body: dbRecord.response,
+        };
+
+        logger.info('Idempotency cache hit (DB fallback)', { idempotencyKey, statusCode: entry.statusCode });
+
+        // Restore the record to Redis so subsequent requests are fast again
+        redis.set(cacheKey, JSON.stringify(entry), 'EX', env.IDEMPOTENCY_TTL_SECONDS).catch((err: Error) => {
+          logger.error('Failed to restore idempotency key to Redis', { idempotencyKey, error: err.message });
+        });
 
         res.set('Idempotency-Replayed', 'true');
         res.status(entry.statusCode).json(entry.body);
         return;
       }
 
-      // Cache miss: intercept res.json to capture the response
+      // ── Layer 3: Truly new request — intercept res.json to capture response ──
       const originalJson = res.json.bind(res);
 
       res.json = function (body: unknown): Response {
-        // Restore original
         res.json = originalJson;
 
         const statusCode = res.statusCode;
 
-        // Only cache successful responses (2xx)
         if (statusCode >= 200 && statusCode < 300) {
           const entry: IdempotencyEntry = { statusCode, body };
           const ttlSeconds = env.IDEMPOTENCY_TTL_SECONDS;
+          const expiresAt = new Date(Date.now() + ttlSeconds * 1000);
 
           // Store in Redis (fire and forget)
           redis.set(cacheKey, JSON.stringify(entry), 'EX', ttlSeconds).catch((err: Error) => {
-            logger.error('Failed to store idempotency key in Redis', {
-              idempotencyKey,
-              error: err.message,
-            });
+            logger.error('Failed to store idempotency key in Redis', { idempotencyKey, error: err.message });
           });
 
-          // Store in DB for durability (fire and forget)
-          const expiresAt = new Date(Date.now() + ttlSeconds * 1000);
+          // Store in DB — create only, never update (records are immutable)
           prisma.idempotencyRecord.upsert({
             where: { key: idempotencyKey },
             create: {
@@ -78,16 +97,9 @@ export function idempotencyMiddleware(req: Request, res: Response, next: NextFun
               statusCode,
               expiresAt,
             },
-            update: {
-              response: body as import('@prisma/client').Prisma.InputJsonValue,
-              statusCode,
-              expiresAt,
-            },
+            update: {}, // intentional no-op: first write wins
           }).catch((err: Error) => {
-            logger.error('Failed to store idempotency record in DB', {
-              idempotencyKey,
-              error: err.message,
-            });
+            logger.error('Failed to store idempotency record in DB', { idempotencyKey, error: err.message });
           });
         }
 

@@ -5,13 +5,17 @@ import { errorHandler, notFoundHandler } from './middleware/error-handler';
 import router from './routes/index';
 import { swaggerSpec } from './docs/swagger';
 import { logger } from './utils/logger';
+import cors from 'cors';
+
 
 export function createApp(): Application {
   const app = express();
 
   // ─── Core Middleware ─────────────────────────────────────────────────────────
   app.use(express.json({ limit: '1mb' }));
-  app.use(express.urlencoded({ extended: true, limit: '1mb' }));
+app.use(cors({
+  origin: "http://localhost:3001"
+}));  app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
   // Trust proxy (for correct IP detection behind load balancers)
   app.set('trust proxy', 1);
