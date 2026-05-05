@@ -18,7 +18,8 @@ const IDEMPOTENCY_PREFIX = 'idempotency:';
  * response is always replayed regardless of how many retries occur.
  */
 export function idempotencyMiddleware(req: Request, res: Response, next: NextFunction): void {
-  const idempotencyKey = req.headers['idempotency-key'] as string | undefined;
+  const rawKey = req.headers['idempotency-key'];
+  const idempotencyKey = Array.isArray(rawKey) ? rawKey[0] : rawKey;
 
   if (!idempotencyKey) {
     res.status(400).json({

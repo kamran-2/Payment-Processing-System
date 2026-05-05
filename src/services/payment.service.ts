@@ -83,7 +83,7 @@ export class PaymentService {
         description: input.description,
         customerId: input.customerId,
         metadata: input.metadata as Prisma.InputJsonValue | undefined,
-        maxRetries: input.maxRetries ?? env.DEFAULT_MAX_RETRIES,
+        maxRetries: input.maxRetries,
         status: PaymentStatus.PENDING,
       },
     });

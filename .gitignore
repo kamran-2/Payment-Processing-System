@@ -40,4 +40,4 @@ postgres_data/
 redis_data/
 
 # docs
-*.API_DOCS.md
+API_DOCS.md
