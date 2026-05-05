@@ -1,0 +1,78 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum PaymentStatus {
+  PENDING
+  PROCESSING
+  SUCCESS
+  FAILED
+}
+
+model Payment {
+  id               String        @id @default(uuid())
+  idempotencyKey   String        @unique @map("idempotency_key")
+  amount           Decimal       @db.Decimal(12, 2)
+  currency         String        @default("USD") @db.VarChar(3)
+  status           PaymentStatus @default(PENDING)
+  description      String?
+  customerId       String?       @map("customer_id")
+  gatewayPaymentId String?       @map("gateway_payment_id")
+  gatewayResponse  Json?         @map("gateway_response")
+  retryCount       Int           @default(0) @map("retry_count")
+  maxRetries       Int           @default(3) @map("max_retries")
+  nextRetryAt      DateTime?     @map("next_retry_at")
+  errorMessage     String?       @map("error_message")
+  metadata         Json?
+  createdAt        DateTime      @default(now()) @map("created_at")
+  updatedAt        DateTime      @updatedAt @map("updated_at")
+
+  events        PaymentEvent[]
+  webhookEvents WebhookEvent[]
+
+  @@map("payments")
+}
+
+model PaymentEvent {
+  id             String         @id @default(uuid())
+  paymentId      String         @map("payment_id")
+  eventType      String         @map("event_type")
+  previousStatus PaymentStatus? @map("previous_status")
+  newStatus      PaymentStatus? @map("new_status")
+  metadata       Json?
+  createdAt      DateTime       @default(now()) @map("created_at")
+
+  payment Payment @relation(fields: [paymentId], references: [id])
+
+  @@map("payment_events")
+}
+
+model WebhookEvent {
+  id          String    @id @default(uuid())
+  paymentId   String?   @map("payment_id")
+  eventId     String    @unique @map("event_id")
+  eventType   String    @map("event_type")
+  payload     Json
+  processed   Boolean   @default(false)
+  processedAt DateTime? @map("processed_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  payment Payment? @relation(fields: [paymentId], references: [id])
+
+  @@map("webhook_events")
+}
+
+model IdempotencyRecord {
+  key        String   @id
+  response   Json
+  statusCode Int      @map("status_code")
+  createdAt  DateTime @default(now()) @map("created_at")
+  expiresAt  DateTime @map("expires_at")
+
+  @@map("idempotency_records")
+}
